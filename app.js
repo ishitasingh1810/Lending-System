@@ -1,5 +1,19 @@
+addEventListener('error', e => {
+  document.body.insertAdjacentHTML('beforeend', '<pre style="padding:20px;color:#b03a63;white-space:pre-wrap">' + e.message + '</pre>');
+});
+
 const { useState, useEffect } = React;
-const html = htm.bind(React.createElement);
+const css = s => Object.fromEntries(
+  s.split(';').filter(x => x.trim()).map(x => {
+    const i = x.indexOf(':');
+    return [x.slice(0, i).trim().replace(/-([a-z])/g, (m, c) => c.toUpperCase()), x.slice(i + 1).trim()];
+  })
+);
+const h = (t, p, ...c) => {
+  if (p && typeof p.style === 'string') p = { ...p, style: css(p.style) };
+  return React.createElement(t, p, ...c);
+};
+const html = htm.bind(h);
 
 const inr = n => '₹' + Math.round(n).toLocaleString('en-IN');
 const emi = (P, r, n) => {
@@ -112,6 +126,9 @@ function App() {
   const [toast, setT] = useState('');
   const [modal, setModal] = useState(null);
   const [dark, setDark] = useState(false);
+  const [ld, setLd] = useState(true);
+  const [bell, setBell] = useState(false);
+  const [menu, setMenu] = useState(false);
 
   useEffect(() => {
     const f = () => {
@@ -132,6 +149,36 @@ function App() {
     document.documentElement.dataset.theme = dark ? 'dark' : 'light';
   }, [dark]);
 
+  useEffect(() => {
+    const t = setTimeout(() => setLd(false), 1100);
+    return () => clearTimeout(t);
+  }, []);
+
+  useEffect(() => {
+    const mv = e => {
+      const c = e.target.closest && e.target.closest('.tilt');
+      if (!c) return;
+      const r = c.getBoundingClientRect();
+      const x = (e.clientX - r.left) / r.width - 0.5;
+      const y = (e.clientY - r.top) / r.height - 0.5;
+      c.style.transform = `perspective(700px) rotateY(${x * 8}deg) rotateX(${-y * 8}deg) translateY(-4px)`;
+    };
+    const ou = e => {
+      const c = e.target.closest && e.target.closest('.tilt');
+      if (c) c.style.transform = '';
+    };
+    const scFn = () => document.body.style.setProperty('--sy', scrollY);
+
+    document.addEventListener('mousemove', mv);
+    document.addEventListener('mouseout', ou);
+    addEventListener('scroll', scFn);
+    return () => {
+      document.removeEventListener('mousemove', mv);
+      document.removeEventListener('mouseout', ou);
+      removeEventListener('scroll', scFn);
+    };
+  }, []);
+
   const say = m => {
     setT(m);
     setTimeout(() => setT(''), 2800);
@@ -148,15 +195,15 @@ function App() {
   const page = priv ? 'login' : route;
   const P = {
     home: Home,
-    login: Auth,
-    register: Auth,
+    login: Auth2,
+    register: Auth2,
     dash: u && u.role === 'admin' ? Admin : u && u.role === 'lender' ? Lender : Borrower,
     apply: Apply,
     explore: Explore,
     repay: Repay,
     how: Home,
     about: Home
-  }[page] || Home;
+  }[page] || (page.startsWith('loan-') ? LoanDetail : Home);
 
   const out = () => {
     setS(s => ({ ...s, session: null }));
@@ -166,12 +213,17 @@ function App() {
 
   const L = (r, t) => html`<a href=${'#' + r} class=${route === r ? 'on' : ''}>${t}</a>`;
 
+  if (ld) {
+    return html`<div class="splash"><div class="sphere" style="width:90px;height:90px"></div><span>LavenderLend</span></div>`;
+  }
+
   return html`
     <div>
       <nav>
         <div class="wrap">
           <a class="logo" href="#home"><span class="dot"></span>LavenderLend</a>
-          <div class="links">
+          <button class="btn g sm burger" aria-label="Menu" onClick=${() => setMenu(!menu)}>☰</button>
+          <div class=${'links' + (menu ? ' open' : '')} onClick=${ev => { if (ev.target.closest('a')) setMenu(false); }}>
             ${L('home', 'Home')}
             ${L('how', 'How It Works')}
             ${L('explore', 'Explore Loans')}
@@ -180,6 +232,17 @@ function App() {
               ${L('dash', 'Dashboard')}
               ${u.role === 'borrower' && L('apply', 'Apply')}
               ${u.role === 'borrower' && L('repay', 'Repay')}
+              <span style="position:relative">
+                <button class="btn g sm" aria-label="Notifications" onClick=${() => setBell(!bell)}>
+                  🔔 ${S.notes.filter(n => n.user === u.id).length}
+                </button>
+                ${bell && html`
+                  <div class="card" style="position:absolute;right:0;top:40px;width:260px;background:var(--w);z-index:30">
+                    <b>Notifications</b>
+                    ${S.notes.filter(n => n.user === u.id).slice(0, 5).map((n, i) => html`<p key=${i} class="mut">${n.m}</p>`)}
+                  </div>
+                `}
+              </span>
               <button class="btn g sm" onClick=${out}>Logout</button>
             ` : html`
               ${L('login', 'Login')}
@@ -195,6 +258,135 @@ function App() {
       </footer>
       ${modal && html`<${Modal} close=${() => setModal(null)}>${modal}<//>`}
       ${toast && html`<div class="toast">${toast}</div>`}
+    </div>
+  `;
+}
+
+function Scene() {
+  const r = React.useRef();
+  const [ok, setOk] = useState(true);
+
+  useEffect(() => {
+    try {
+      if (!window.THREE) throw 0;
+      const T = THREE;
+      const el = r.current;
+      const w = el.clientWidth || 320;
+      const hh = el.clientHeight || 340;
+      const rd = new T.WebGLRenderer({ alpha: true, antialias: true });
+      rd.setSize(w, hh);
+      rd.setPixelRatio(Math.min(devicePixelRatio, 2));
+      el.appendChild(rd.domElement);
+
+      const sc = new T.Scene();
+      const cam = new T.PerspectiveCamera(45, w / hh, 0.1, 100);
+      cam.position.z = 7;
+      sc.add(new T.AmbientLight(0xffffff, 0.7));
+      const dl = new T.DirectionalLight(0xffffff, 1);
+      dl.position.set(3, 4, 5);
+      sc.add(dl);
+
+      const g = new T.Group();
+      sc.add(g);
+      const core = new T.Mesh(
+        new T.IcosahedronGeometry(1.6, 3),
+        new T.MeshStandardMaterial({ color: 0xB69AE8, metalness: 0.4, roughness: 0.25 })
+      );
+      g.add(core);
+      const wf = new T.Mesh(
+        new T.IcosahedronGeometry(1.95, 1),
+        new T.MeshBasicMaterial({ color: 0x7851A9, wireframe: true, transparent: true, opacity: 0.35 })
+      );
+      g.add(wf);
+
+      const coins = [0, 1, 2].map(() => {
+        const c = new T.Mesh(
+          new T.CylinderGeometry(0.35, 0.35, 0.08, 32),
+          new T.MeshStandardMaterial({ color: 0xD8C7F5, metalness: 0.7, roughness: 0.2 })
+        );
+        sc.add(c);
+        return c;
+      });
+
+      let id;
+      let t = 0;
+      let mx = 0;
+      const mm = e => { mx = e.clientX / innerWidth - 0.5; };
+      addEventListener('mousemove', mm);
+
+      const loop = () => {
+        t += 0.012;
+        g.rotation.y = t * 0.6 + mx;
+        wf.rotation.x = t * 0.4;
+        core.position.y = Math.sin(t) * 0.12;
+        coins.forEach((c, i) => {
+          const a = t * 0.9 + i * 2.1;
+          c.position.set(Math.cos(a) * 2.9, Math.sin(a * 1.3) * 1.2, Math.sin(a) * 1.5);
+          c.rotation.x = t * 2;
+        });
+        rd.render(sc, cam);
+        id = requestAnimationFrame(loop);
+      };
+      loop();
+
+      return () => {
+        cancelAnimationFrame(id);
+        removeEventListener('mousemove', mm);
+        rd.dispose();
+        if (rd.domElement.parentNode) el.removeChild(rd.domElement);
+      };
+    } catch (e) {
+      setOk(false);
+    }
+  }, []);
+
+  return html`
+    <div ref=${r} style="position:absolute;inset:0;display:grid;place-items:center">
+      ${!ok && html`
+        <div class="ring"></div>
+        <div class="sphere"></div>
+        <div class="coin" style="top:30px;left:12%">₹</div>
+        <div class="coin" style="bottom:40px;right:10%;animation-delay:-2s">%</div>
+      `}
+    </div>
+  `;
+}
+
+function LoanDetail({ route, S, u, up, note, say, setModal }) {
+  const l = S.loans.find(x => 'loan-' + x.id === route);
+  if (!l) return html`<div class="wrap sec">Loan not found. <a href="#explore">Back to loans</a></div>`;
+  const m = emi(l.amt, l.rate, l.n);
+  const k = S.invs.filter(i => i.loan === l.id).length;
+
+  return html`
+    <div class="wrap sec">
+      <a href="#explore">← Back to loans</a>
+      <h2>${l.purpose}</h2>
+      <div class="grid">
+        <${Stat} l="Loan amount" v=${l.amt}/>
+        <${Stat} l="Interest rate" v=${l.rate} f=${n => n.toFixed(1) + '%'}/>
+        <${Stat} l="Duration" v=${l.n} f=${n => Math.round(n) + ' months'}/>
+        <${Stat} l="Borrower EMI" v=${m}/>
+      </div>
+      <div class="card" style="margin-top:16px">
+        <div class="row" style="justify-content:space-between">
+          <h3>Funding progress</h3>
+          <span class=${'badge ' + rc[l.risk]}>${l.risk} risk</span>
+        </div>
+        <div class="bar"><i style=${'width:' + l.funded / l.amt * 100 + '%'}></i></div>
+        <p class="mut">${inr(l.funded)} funded · ${inr(l.amt - l.funded)} remaining · ${k} investors</p>
+        <${Tbl} head=${['Total interest', 'Total repayment', 'Borrower']} rows=${[[inr(m * l.n - l.amt), inr(m * l.n), l.who]]}/>
+        <button
+          class="btn"
+          style="margin-top:12px"
+          disabled=${l.status !== 'open' || l.funded >= l.amt}
+          onClick=${() => u && u.role === 'lender'
+            ? setModal(html`<${InvestForm} l=${l} ...${{ u, up, note, say, setModal }}/>`)
+            : say('Log in as a lender to invest')}
+        >
+          Invest Now
+        </button>
+      </div>
     </div>
   `;
 }
@@ -220,10 +412,7 @@ function Home({ go, S }) {
           </div>
         </div>
         <div class="scene" aria-hidden="true">
-          <div class="ring"></div>
-          <div class="sphere"></div>
-          <div class="coin" style="top:30px;left:12%">₹</div>
-          <div class="coin" style="bottom:40px;right:10%;animation-delay:-2s">%</div>
+          <${Scene}/>
           <div class="card" style="position:absolute;bottom:10px;left:0;padding:10px 14px;font-size:.8rem">Avg. return <b>12.4%</b></div>
         </div>
       </section>
@@ -303,7 +492,148 @@ function Home({ go, S }) {
   `;
 }
 
-function Auth({ route, go, S, setS, say }) {
+const EM = /^\S+@\S+\.\S+$/;
+
+function Field({ id, label, type = 'text', value, set, blur, err, pw, ac, ph, hint }) {
+  const [sh, setSh] = useState(false);
+  return html`
+    <div class=${'fld' + (err ? ' bad' : '')}>
+      <label htmlFor=${id}>${label}</label>
+      <div class=${'in' + (pw ? ' pw' : '')}>
+        <input id=${id} name=${id} type=${pw && sh ? 'text' : type} value=${value} placeholder=${ph || ''} autoComplete=${ac} onInput=${set} onBlur=${blur} aria-invalid=${!!err}/>
+        ${pw && html`<button type="button" class="eye" onClick=${() => setSh(!sh)} aria-label=${sh ? 'Hide password' : 'Show password'}>${sh ? 'Hide' : 'Show'}</button>`}
+      </div>
+      ${err ? html`<div class="err" role="alert">${err}</div>` : hint ? html`<div class="mut" style="margin-top:5px;font-size:.78rem">${hint}</div>` : null}
+    </div>
+  `;
+}
+
+function Auth2({ route, go, S, setS, say, setModal }) {
+  const reg = route === 'register';
+  const rem = (() => { try { return localStorage.getItem('p2p_rem') || ''; } catch (x) { return ''; } })();
+  const [f, setF] = useState({ name: '', email: reg ? '' : rem, phone: '', pw: '', pw2: '', role: 'borrower', rem: !!rem });
+  const [e, setE] = useState({});
+  const [busy, setB] = useState(false);
+
+  const sc2 = [f.pw.length >= 8, /[A-Z]/.test(f.pw), /\d/.test(f.pw), /[^\w]/.test(f.pw)].filter(Boolean).length;
+  const col = ['#c4527a', '#c4527a', '#d99a2b', '#6aa84f', '#1f7a45'][sc2];
+  const lab = ['Too weak', 'Weak', 'Fair', 'Good', 'Strong'][sc2];
+  const set = k => ev => setF({ ...f, [k]: ev.target.value });
+
+  const chk = k => {
+    const v = f[k];
+    if (k === 'name') return v.trim().length < 2 ? 'Enter your full name' : '';
+    if (k === 'email') return !EM.test(v) ? 'Enter a valid email address' : reg && S.users.some(a => a.email === v.toLowerCase()) ? 'This email is already registered' : '';
+    if (k === 'phone') return !/^\d{10}$/.test(v) ? 'Enter a 10-digit phone number' : '';
+    if (k === 'pw') return reg ? (sc2 < 3 ? 'Use 8+ characters with an upper-case letter, number or symbol' : '') : (!v ? 'Enter your password' : '');
+    return v !== f.pw ? 'Passwords do not match' : '';
+  };
+
+  const bl = k => () => setE(x => ({ ...x, [k]: chk(k) }));
+
+  const sub = ev => {
+    ev.preventDefault();
+    const x = {};
+    (reg ? ['name', 'email', 'phone', 'pw', 'pw2'] : ['email', 'pw']).forEach(k => {
+      const m = chk(k);
+      if (m) x[k] = m;
+    });
+    setE(x);
+    if (Object.keys(x).length) return;
+    setB(true);
+    setTimeout(() => {
+      if (reg) {
+        const n = { id: 'u' + Date.now(), name: f.name.trim(), email: f.email.toLowerCase(), phone: f.phone, pw: f.pw, role: f.role };
+        setS(s => ({ ...s, users: [...s.users, n], session: n.id }));
+        say('Account created. Welcome!');
+        go('dash');
+      } else {
+        const a = S.users.find(a => a.email === f.email.toLowerCase() && a.pw === f.pw);
+        if (!a) {
+          setB(false);
+          setE({ pw: 'Incorrect email or password' });
+          return;
+        }
+        try {
+          f.rem ? localStorage.setItem('p2p_rem', f.email) : localStorage.removeItem('p2p_rem');
+        } catch (x) {}
+        setS(s => ({ ...s, session: a.id }));
+        say('Welcome back, ' + a.name.split(' ')[0]);
+        go('dash');
+      }
+    }, 500);
+  };
+
+  return html`
+    <div class="split">
+      <div class="art">
+        <div class="artin">
+          <div class="sphere" style="width:140px;height:140px;margin:0 auto 28px"></div>
+          <h2 style="font-size:2rem">Lend. Borrow. Grow.</h2>
+          <p style="opacity:.85;margin:0">A transparent marketplace where borrowers and lenders meet.</p>
+          <ul class="pts">
+            <li>Verified loan applications</li>
+            <li>Clear EMI and return estimates</li>
+            <li>Simulated payments, no real money</li>
+          </ul>
+          ${!reg && html`
+            <div>
+              <div style="font-size:.78rem;opacity:.8;margin-bottom:8px">Quick demo logins</div>
+              <div class="row" style="justify-content:center">
+                ${[
+                  ['Borrower', 'borrower@p2p.demo', 'Demo@123'],
+                  ['Lender', 'lender@p2p.demo', 'Demo@123'],
+                  ['Admin', 'admin@p2p.demo', 'Admin@123']
+                ].map(d => html`
+                  <button type="button" class="chip" key=${d[0]} onClick=${() => { setF({ ...f, email: d[1], pw: d[2] }); setE({}); }}>${d[0]}</button>
+                `)}
+              </div>
+            </div>
+          `}
+        </div>
+      </div>
+      <div class="pane">
+        <form class="card authcard" noValidate onSubmit=${sub}>
+          <a class="logo" href="#home" style="margin-bottom:18px"><span class="dot"></span>LavenderLend</a>
+          <h2 style="margin-bottom:4px">${reg ? 'Create your account' : 'Welcome back'}</h2>
+          <p class="mut" style="margin:0 0 6px">${reg ? 'Join as a borrower or lender in a minute.' : 'Log in to continue to your dashboard.'}</p>
+          ${reg && html`
+            <div class="fld">
+              <label>I want to</label>
+              <div class="seg">
+                ${[['borrower', 'Borrow money'], ['lender', 'Invest money']].map(r => html`
+                  <button type="button" key=${r[0]} class=${f.role === r[0] ? 'on' : ''} onClick=${() => setF({ ...f, role: r[0] })}>${r[1]}</button>
+                `)}
+              </div>
+            </div>
+            <${Field} id="name" label="Full name" value=${f.name} set=${set('name')} blur=${bl('name')} err=${e.name} ac="name" ph="Riya Sharma"/>
+          `}
+          <${Field} id="email" label="Email" type="email" value=${f.email} set=${set('email')} blur=${bl('email')} err=${e.email} ac="email" ph="you@example.com"/>
+          ${reg && html`<${Field} id="phone" label="Phone number" type="tel" value=${f.phone} set=${set('phone')} blur=${bl('phone')} err=${e.phone} ac="tel" ph="10-digit mobile number"/>`}
+          <${Field} id="pw" label="Password" pw=${true} value=${f.pw} set=${set('pw')} blur=${bl('pw')} err=${e.pw} ac=${reg ? 'new-password' : 'current-password'} ph=${reg ? 'Create a password' : 'Enter your password'}/>
+          ${reg && html`
+            <div class="meter">${[0, 1, 2, 3].map(i => html`<i key=${i} style=${i < sc2 ? 'background:' + col : ''}></i>`)}</div>
+            <div class="mut" style="font-size:.78rem;margin-top:5px">Password strength: <b style=${'color:' + col}>${f.pw ? lab : '—'}</b></div>
+            <${Field} id="pw2" label="Confirm password" pw=${true} value=${f.pw2} set=${set('pw2')} blur=${bl('pw2')} err=${e.pw2} ac="new-password" ph="Re-enter your password"/>
+          `}
+          ${reg ? html`<div style="height:20px"></div>` : html`
+            <div class="row" style="justify-content:space-between;margin:16px 0 20px">
+              <label class="chk"><input type="checkbox" checked=${f.rem} onChange=${() => setF({ ...f, rem: !f.rem })}/>Remember me</label>
+              <a href="#login" onClick=${ev => {
+                ev.preventDefault();
+                setModal(html`<div><h3>Reset password</h3><p class="mut">Demo only: a reset link would go to ${f.email || 'your email'}. No email is sent.</p><button class="btn" onClick=${() => setModal(null)}>OK</button></div>`);
+              }}>Forgot password?</a>
+            </div>
+          `}
+          <button class="btn" style="width:100%;height:46px" disabled=${busy}>${busy && html`<span class="spin"></span>`}${busy ? 'Please wait…' : reg ? 'Create account' : 'Log in'}</button>
+          <p class="mut" style="text-align:center;margin:18px 0 0">${reg ? html`Already have an account? <a href="#login">Log in</a>` : html`New here? <a href="#register">Create an account</a>`}</p>
+        </form>
+      </div>
+    </div>
+  `;
+}
+
+function Auth({ route, go, S, setS, say, setModal }) {
   const reg = route === 'register';
   const [f, setF] = useState({ name: '', email: '', phone: '', pw: '', pw2: '', role: 'borrower', rem: false });
   const [e, setE] = useState({});
@@ -381,7 +711,16 @@ function Auth({ route, go, S, setS, say }) {
           <label style="margin:0"><input type="checkbox" style="width:auto" checked=${sh} onChange=${() => setSh(!sh)}/> Show password</label>
           ${!reg && html`
             <label style="margin:0"><input type="checkbox" style="width:auto" checked=${f.rem} onChange=${set('rem')}/> Remember me</label>
-            <a href="#login" onClick=${() => say('Demo: password reset is not enabled')}>Forgot password?</a>
+            <a href="#login" onClick=${ev => {
+              ev.preventDefault();
+              setModal(html`
+                <div>
+                  <h3>Reset password</h3>
+                  <p class="mut">Demo only: a reset link would go to ${f.email || 'your email'}. No email is sent.</p>
+                  <button class="btn" onClick=${() => setModal(null)}>OK</button>
+                </div>
+              `);
+            }}>Forgot password?</a>
           `}
         </div>
         <button class="btn" style="width:100%">${reg ? 'Register' : 'Login'}</button>
@@ -578,7 +917,10 @@ function Explore({ S, u, up, note, say, go, setModal }) {
             <p>${inr(l.amt)} · ${l.rate}% · ${l.n} mo</p>
             <div class="bar"><i style=${'width:' + l.funded / l.amt * 100 + '%'}></i></div>
             <div class="mut" style="margin:6px 0 10px">${inr(l.amt - l.funded)} remaining</div>
-            <button class="btn sm" onClick=${() => inv(l)}>Invest Now</button>
+            <div class="row">
+              <button class="btn sm" onClick=${() => inv(l)}>Invest Now</button>
+              <button class="btn g sm" onClick=${() => go('loan-' + l.id)}>Details</button>
+            </div>
           </div>
         `)}
         ${!ls.length && html`<p class="mut">No loans match.</p>`}
@@ -659,6 +1001,18 @@ function Lender({ u, S, go }) {
           <h3>Portfolio by risk</h3>
           <${Bars} data=${dist}/>
         </div>
+      </div>
+      <div class="card" style="margin-top:16px">
+        <h3>Available loan opportunities</h3>
+        <${Tbl}
+          head=${['Purpose', 'Rate', 'Risk', '']}
+          rows=${S.loans.filter(l => l.status === 'open').slice(0, 4).map(l => [
+            l.purpose,
+            l.rate + '%',
+            html`<span class=${'badge ' + rc[l.risk]}>${l.risk}</span>`,
+            html`<button class="btn sm" onClick=${() => go('loan-' + l.id)}>View</button>`
+          ])}
+        />
       </div>
       <div class="card" style="margin-top:16px">
         <h3>Recent investments</h3>
