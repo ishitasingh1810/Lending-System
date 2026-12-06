@@ -20,19 +20,74 @@ const emi = (P, r, n) => {
   r /= 1200;
   return r ? P * r * Math.pow(1 + r, n) / (Math.pow(1 + r, n) - 1) : P / n;
 };
+const today = () => new Date().toISOString().slice(0, 10);
+
+/* ---------- Firebase (falls back to browser-only demo mode until firebase-config.js is filled in) ---------- */
+const fbOn = !!(window.firebase && window.FIREBASE_CONFIG && window.FIREBASE_CONFIG.apiKey && !/^YOUR_/.test(window.FIREBASE_CONFIG.apiKey));
+let auth, db, FV;
+if (fbOn) {
+  firebase.initializeApp(window.FIREBASE_CONFIG);
+  auth = firebase.auth();
+  db = firebase.firestore();
+  FV = firebase.firestore.FieldValue;
+}
+const ts = () => FV.serverTimestamp();
+const fbErr = c => ({
+  'auth/invalid-credential': 'Incorrect email or password',
+  'auth/wrong-password': 'Incorrect email or password',
+  'auth/user-not-found': 'Incorrect email or password',
+  'auth/invalid-email': 'Enter a valid email address',
+  'auth/email-already-in-use': 'This email is already registered',
+  'auth/weak-password': 'Password is too weak',
+  'auth/too-many-requests': 'Too many attempts. Try again later',
+  'auth/network-request-failed': 'Network error. Check your connection'
+}[c] || 'Something went wrong. Please try again');
+const docs = sn => sn.docs
+  .map(d => {
+    const x = d.data();
+    return { ...x, id: d.id, ts: x.createdAt && x.createdAt.toMillis ? x.createdAt.toMillis() : Date.now() };
+  })
+  .sort((a, b) => b.ts - a.ts);
+
+const DEMO = [
+  { owner: 'demo', who: 'Borrower A.K.', amt: 300000, rate: 13.5, n: 24, purpose: 'Education', risk: 'Medium', funded: 120000, status: 'open', paid: 0 },
+  { owner: 'demo', who: 'Borrower S.P.', amt: 80000, rate: 10, n: 6, purpose: 'Medical', risk: 'Low', funded: 60000, status: 'open', paid: 0 },
+  { owner: 'demo', who: 'Borrower M.D.', amt: 500000, rate: 16, n: 36, purpose: 'Home renovation', risk: 'High', funded: 90000, status: 'open', paid: 0 },
+  { owner: 'demo', who: 'Borrower N.V.', amt: 200000, rate: 12, n: 18, purpose: 'Vehicle', risk: 'Medium', funded: 40000, status: 'open', paid: 0 }
+];
 
 const seed = {
-  users: [],
+  users: [
+    { id: 'u1', name: 'Admin', email: 'admin@p2p.demo', pw: 'Admin@123', role: 'admin' },
+    { id: 'u2', name: 'Riya Sharma', email: 'borrower@p2p.demo', pw: 'Demo@123', role: 'borrower' },
+    { id: 'u3', name: 'Arjun Mehta', email: 'lender@p2p.demo', pw: 'Demo@123', role: 'lender' }
+  ],
   session: null,
-  loans: [],
-  invs: [],
-  txs: [],
-  notes: []
+  loans: [
+    { id: 'L1', owner: 'u2', who: 'Borrower R.S.', amt: 150000, rate: 11, n: 12, purpose: 'Small business stock', risk: 'Low', funded: 150000, status: 'active', paid: 2 },
+    ...DEMO.map((l, i) => ({ ...l, id: 'L' + (i + 2) })).slice(0, 3),
+    { id: 'L5', owner: 'x', who: 'Borrower N.V.', amt: 200000, rate: 12, n: 18, purpose: 'Vehicle', risk: 'Medium', funded: 200000, status: 'pending', paid: 0 }
+  ],
+  invs: [
+    { id: 'I1', lender: 'u3', loan: 'L2', amt: 50000 },
+    { id: 'I2', lender: 'u3', loan: 'L3', amt: 30000 }
+  ],
+  txs: [
+    { id: 'T1', user: 'u2', t: 'EMI payment (simulated)', amt: 13266, d: '2026-10-05' },
+    { id: 'T2', user: 'u3', t: 'Investment (simulated)', amt: 50000, d: '2026-11-02' }
+  ],
+  notes: [{ user: 'u2', m: 'Your next EMI is due soon.' }]
 };
+const empty = { users: [], session: null, loans: [], invs: [], txs: [], notes: [] };
 
-const emptyState = () => ({ ...seed, loans: [], invs: [], txs: [], notes: [] });
-const rows = value => value ? Object.entries(value).map(([id, item]) => ({ ...item, id })) : [];
-const list = value => Array.isArray(value) ? value : Object.values(value || {});
+const load = () => {
+  if (fbOn) return empty;
+  try {
+    return JSON.parse(localStorage.getItem('p2p')) || seed;
+  } catch (e) {
+    return seed;
+  }
+};
 
 const rc = { Low: 'ok', Medium: 'wa', High: 'no' };
 const sc = { open: 'ok', active: 'ok', pending: 'wa', rejected: 'no' };
@@ -88,21 +143,14 @@ const Modal = ({ children, close }) => html`
 const Tbl = ({ head, rows }) => html`
   <div class="tw">
     <table>
-      <thead>
-        <tr>${head.map(x => html`<th key=${x}>${x}</th>`)}</tr>
-      </thead>
-      <tbody>
-        ${rows.map((r, i) => html`<tr key=${i}>${r.map((c, j) => html`<td key=${j}>${c}</td>`)}</tr>`)}
-      </tbody>
+      <thead><tr>${head.map(x => html`<th key=${x}>${x}</th>`)}</tr></thead>
+      <tbody>${rows.map((r, i) => html`<tr key=${i}>${r.map((c, j) => html`<td key=${j}>${c}</td>`)}</tr>`)}</tbody>
     </table>
   </div>
 `;
 
 function App() {
-  const [S, setS] = useState(emptyState);
-  const [authUser, setAuthUser] = useState(null);
-  const [authReady, setAuthReady] = useState(false);
-  const [dataError, setDataError] = useState('');
+  const [S, setS] = useState(load);
   const [route, setRoute] = useState(location.hash.slice(1) || 'home');
   const [toast, setT] = useState('');
   const [modal, setModal] = useState(null);
@@ -110,96 +158,12 @@ function App() {
   const [ld, setLd] = useState(true);
   const [bell, setBell] = useState(false);
   const [menu, setMenu] = useState(false);
-  const loadId = React.useRef(0);
+  const [ready, setReady] = useState(!fbOn);
 
-  const loadAccount = async user => {
-    const requestId = ++loadId.current;
-    setAuthReady(false);
-    setDataError('');
-    try {
-      const [profileSnap, stateSnap, demoSnap] = await Promise.all([
-        firebase.database().ref(`userData/${user.uid}/profile`).once('value'),
-        firebase.database().ref(`userData/${user.uid}/state`).once('value'),
-        firebase.database().ref('demo/loans').once('value')
-      ]);
-      if (!profileSnap.exists()) throw new Error('Account profile is missing.');
-      const profile = profileSnap.val();
-      if (!['borrower', 'lender'].includes(profile.role)) throw new Error('Account role is invalid.');
-      if (requestId !== loadId.current) return;
-      const saved = stateSnap.val() || {};
-      setAuthUser(user);
-      setS({
-        ...emptyState(),
-        users: [{ ...profile, id: user.uid }],
-        session: user.uid,
-        loans: [...rows(demoSnap.val()), ...list(saved.loans)],
-        invs: list(saved.invs),
-        txs: list(saved.txs),
-        notes: list(saved.notes)
-      });
-      setAuthReady(true);
-    } catch (error) {
-      if (requestId !== loadId.current) return;
-      console.error('Firebase account data loading failed:', error);
-      setAuthUser(user);
-      setDataError('Could not load your account data. Check your connection and Firebase Database rules, then retry.');
-      setAuthReady(true);
-    }
+  const say = m => {
+    setT(m);
+    setTimeout(() => setT(''), 2800);
   };
-
-  const loadDemo = async () => {
-    const requestId = ++loadId.current;
-    setAuthReady(false);
-    setDataError('');
-    try {
-      const snapshot = await firebase.database().ref('demo/loans').once('value');
-      if (requestId === loadId.current) setS(s => ({ ...s, loans: rows(snapshot.val()) }));
-    } catch (error) {
-      if (requestId !== loadId.current) return;
-      console.error('Firebase demo data loading failed:', error);
-      setDataError('Could not load the demo marketplace. Check your connection and Firebase Database rules.');
-    } finally {
-      if (requestId === loadId.current) setAuthReady(true);
-    }
-  };
-
-  useEffect(() => {
-    let active = true;
-    const unsubscribe = firebase.auth().onAuthStateChanged(user => {
-      if (!active) return;
-      if (user) {
-        loadAccount(user);
-      } else {
-        setAuthUser(null);
-        setS(emptyState());
-        loadDemo();
-      }
-    });
-    return () => {
-      active = false;
-      unsubscribe();
-      loadId.current++;
-    };
-  }, []);
-
-  useEffect(() => {
-    if (!authReady || !authUser || dataError) return;
-    const uid = authUser.uid;
-    const state = {
-      loans: S.loans.filter(loan => loan.owner === uid),
-      invs: S.invs.filter(investment => investment.lender === uid),
-      txs: S.txs.filter(transaction => transaction.user === uid),
-      notes: S.notes.filter(notification => notification.user === uid)
-    };
-    const timer = setTimeout(() => {
-      firebase.database().ref(`userData/${uid}/state`).set(state)
-        .catch(error => {
-          console.error('Firebase account data save failed:', error);
-          setDataError('Could not save your account data. Check your connection and Firebase Database rules.');
-        });
-    }, 250);
-    return () => clearTimeout(timer);
-  }, [S, authReady, authUser, dataError]);
 
   useEffect(() => {
     const f = () => {
@@ -211,12 +175,51 @@ function App() {
   }, []);
 
   useEffect(() => {
+    if (fbOn) return;
+    try {
+      localStorage.setItem('p2p', JSON.stringify(S));
+    } catch (e) {}
+  }, [S]);
+
+  useEffect(() => {
     document.documentElement.dataset.theme = dark ? 'dark' : 'light';
   }, [dark]);
 
   useEffect(() => {
     const t = setTimeout(() => setLd(false), 1100);
     return () => clearTimeout(t);
+  }, []);
+
+  /* Firebase: follow the signed-in user and stream the collections they are allowed to read */
+  useEffect(() => {
+    if (!fbOn) return;
+    let subs = [];
+    const clear = () => { subs.forEach(f => f()); subs = []; };
+    const off = auth.onAuthStateChanged(fu => {
+      clear();
+      if (!fu) {
+        setS(s => ({ ...s, ...empty }));
+        setReady(true);
+        return;
+      }
+      let started = false;
+      subs.push(db.collection('users').doc(fu.uid).onSnapshot(d => {
+        if (!d.exists) return; // profile is written right after sign-up
+        const p = { ...d.data(), id: d.id };
+        setS(s => ({ ...s, session: p.id, users: p.role === 'admin' && s.users.length > 1 ? s.users : [p] }));
+        setReady(true);
+        if (started) return;
+        started = true;
+        const adm = p.role === 'admin';
+        const sub = (q, k) => subs.push(q.onSnapshot(sn => setS(s => ({ ...s, [k]: docs(sn) })), er => say(er.message)));
+        sub(db.collection('loans'), 'loans');
+        sub(adm ? db.collection('investments') : db.collection('investments').where('lender', '==', p.id), 'invs');
+        sub(adm ? db.collection('transactions') : db.collection('transactions').where('user', '==', p.id), 'txs');
+        sub(adm ? db.collection('notifications') : db.collection('notifications').where('user', '==', p.id), 'notes');
+        if (adm) sub(db.collection('users'), 'users');
+      }, er => say(er.message)));
+    });
+    return () => { clear(); off(); };
   }, []);
 
   useEffect(() => {
@@ -233,7 +236,6 @@ function App() {
       if (c) c.style.transform = '';
     };
     const scFn = () => document.body.style.setProperty('--sy', scrollY);
-
     document.addEventListener('mousemove', mv);
     document.addEventListener('mouseout', ou);
     addEventListener('scroll', scFn);
@@ -244,17 +246,72 @@ function App() {
     };
   }, []);
 
-  const say = m => {
-    setT(m);
-    setTimeout(() => setT(''), 2800);
-  };
-  const go = r => {
-    location.hash = r;
-  };
+  const go = r => { location.hash = r; };
   const u = S.users.find(x => x.id === S.session);
   const up = (k, fn) => setS(s => ({ ...s, [k]: fn(s[k]) }));
-  const note = (user, m) => up('notes', n => [{ user, m }, ...n]);
-  const X = { S, u, go, say, up, note, setS, setModal, loadAccount };
+
+  /* Data actions: Firestore when configured, browser-only otherwise */
+  const A = fbOn ? {
+    login: (em, pw, rem) => auth
+      .setPersistence(rem ? firebase.auth.Auth.Persistence.LOCAL : firebase.auth.Auth.Persistence.SESSION)
+      .then(() => auth.signInWithEmailAndPassword(em, pw)),
+    register: n => auth.createUserWithEmailAndPassword(n.email, n.pw).then(c =>
+      db.collection('users').doc(c.user.uid).set({ name: n.name, email: n.email, phone: n.phone, role: n.role, createdAt: ts() })),
+    reset: em => auth.sendPasswordResetEmail(em),
+    logout: () => auth.signOut(),
+    addLoan: l => db.collection('loans').add({ ...l, createdAt: ts() }),
+    decide: (l, st) => db.collection('loans').doc(l.id).update({ status: st }),
+    invest: (l, u2, a) => {
+      const b = db.batch();
+      b.update(db.collection('loans').doc(l.id), { funded: FV.increment(a), status: l.funded + a >= l.amt ? 'active' : l.status });
+      b.set(db.collection('investments').doc(), { lender: u2.id, loan: l.id, amt: a, createdAt: ts() });
+      b.set(db.collection('transactions').doc(), { user: u2.id, t: 'Investment (simulated)', amt: a, d: today(), createdAt: ts() });
+      return b.commit();
+    },
+    pay: (l, u2, m) => {
+      const b = db.batch();
+      b.update(db.collection('loans').doc(l.id), { paid: FV.increment(1) });
+      b.set(db.collection('transactions').doc(), { user: u2.id, t: 'EMI payment (simulated)', amt: m, d: today(), createdAt: ts() });
+      return b.commit();
+    },
+    note: (user, m) => db.collection('notifications').add({ user, m, createdAt: ts() }),
+    seed: () => {
+      const b = db.batch();
+      DEMO.forEach(l => b.set(db.collection('loans').doc(), { ...l, createdAt: ts() }));
+      return b.commit();
+    }
+  } : {
+    login: (em, pw) => {
+      const a = S.users.find(x => x.email === em.toLowerCase() && x.pw === pw);
+      if (!a) return Promise.reject({ code: 'auth/invalid-credential' });
+      setS(s => ({ ...s, session: a.id }));
+      return Promise.resolve();
+    },
+    register: n => {
+      if (S.users.some(x => x.email === n.email)) return Promise.reject({ code: 'auth/email-already-in-use' });
+      const x = { id: 'u' + Date.now(), name: n.name, email: n.email, phone: n.phone, pw: n.pw, role: n.role };
+      setS(s => ({ ...s, users: [...s.users, x], session: x.id }));
+      return Promise.resolve();
+    },
+    reset: () => Promise.resolve(),
+    logout: () => { setS(s => ({ ...s, session: null })); return Promise.resolve(); },
+    addLoan: l => { up('loans', ls => [...ls, { ...l, id: 'L' + Date.now() }]); return Promise.resolve(); },
+    decide: (l, st) => { up('loans', ls => ls.map(x => x.id === l.id ? { ...x, status: st } : x)); return Promise.resolve(); },
+    invest: (l, u2, a) => {
+      up('invs', i => [...i, { id: 'I' + Date.now(), lender: u2.id, loan: l.id, amt: a }]);
+      up('loans', ls => ls.map(x => x.id === l.id ? { ...x, funded: x.funded + a, status: x.funded + a >= x.amt ? 'active' : x.status } : x));
+      up('txs', t => [{ id: 'T' + Date.now(), user: u2.id, t: 'Investment (simulated)', amt: a, d: today() }, ...t]);
+      return Promise.resolve();
+    },
+    pay: (l, u2, m) => {
+      up('loans', ls => ls.map(x => x.id === l.id ? { ...x, paid: x.paid + 1 } : x));
+      up('txs', t => [{ id: 'T' + Date.now(), user: u2.id, t: 'EMI payment (simulated)', amt: m, d: today() }, ...t]);
+      return Promise.resolve();
+    },
+    note: (user, m) => { up('notes', n => [{ user, m }, ...n]); return Promise.resolve(); },
+    seed: () => Promise.resolve()
+  };
+  const X = { S, u, go, say, A, setModal };
 
   const priv = ['dash', 'apply', 'repay'].includes(route) && !u;
   const page = priv ? 'login' : route;
@@ -262,7 +319,7 @@ function App() {
     home: Home,
     login: Auth2,
     register: Auth2,
-    dash: u && u.role === 'lender' ? Lender : Borrower,
+    dash: u && u.role === 'admin' ? Admin : u && u.role === 'lender' ? Lender : Borrower,
     apply: Apply,
     explore: Explore,
     repay: Repay,
@@ -270,33 +327,17 @@ function App() {
     about: Home
   }[page] || (page.startsWith('loan-') ? LoanDetail : Home);
 
-  const out = () => firebase.auth().signOut()
-    .then(() => {
+  const out = () => {
+    A.logout().then(() => {
       say('Logged out');
       go('home');
-    })
-    .catch(error => {
-      console.error('Firebase sign-out failed:', error);
-      say('Could not log out. Please try again.');
     });
+  };
 
   const L = (r, t) => html`<a href=${'#' + r} class=${route === r ? 'on' : ''}>${t}</a>`;
 
-  if (ld || !authReady) {
+  if (ld || !ready) {
     return html`<div class="splash"><div class="sphere" style="width:90px;height:90px"></div><span>LavenderLend</span></div>`;
-  }
-  if (dataError) {
-    return html`
-      <div class="wrap sec">
-        <div class="card">
-          <h2>Firebase connection problem</h2>
-          <p class="mut">${dataError}</p>
-          ${authUser
-            ? html`<button class="btn" onClick=${() => loadAccount(authUser)}>Retry</button> <button class="btn g" onClick=${out}>Log out</button>`
-            : html`<button class="btn" onClick=${loadDemo}>Retry</button>`}
-        </div>
-      </div>
-    `;
   }
 
   return html`
@@ -337,6 +378,7 @@ function App() {
       <div class="fade" key=${page}><${P} ...${X} route=${page}/></div>
       <footer class="wrap mut" style="padding:30px 18px;text-align:center">
         © 2026 LavenderLend · Academic prototype. All payments and investments are simulated; no real money moves.
+        <br/>${fbOn ? 'Connected to Firebase' : 'Demo mode: Firebase is not configured, data stays in this browser'}
       </footer>
       ${modal && html`<${Modal} close=${() => setModal(null)}>${modal}<//>`}
       ${toast && html`<div class="toast">${toast}</div>`}
@@ -434,10 +476,11 @@ function Scene() {
   `;
 }
 
-function LoanDetail({ route, S }) {
+function LoanDetail({ route, S, u, A, say, setModal }) {
   const l = S.loans.find(x => 'loan-' + x.id === route);
   if (!l) return html`<div class="wrap sec">Loan not found. <a href="#explore">Back to loans</a></div>`;
   const m = emi(l.amt, l.rate, l.n);
+  const k = S.invs.filter(i => i.loan === l.id).length;
 
   return html`
     <div class="wrap sec">
@@ -455,22 +498,27 @@ function LoanDetail({ route, S }) {
           <span class=${'badge ' + rc[l.risk]}>${l.risk} risk</span>
         </div>
         <div class="bar"><i style=${'width:' + l.funded / l.amt * 100 + '%'}></i></div>
-        <p class="mut">${inr(l.funded)} simulated funding · ${inr(l.amt - l.funded)} remaining</p>
+        <p class="mut">${inr(l.funded)} funded · ${inr(l.amt - l.funded)} remaining · ${k} investors</p>
         <${Tbl} head=${['Total interest', 'Total repayment', 'Borrower']} rows=${[[inr(m * l.n - l.amt), inr(m * l.n), l.who]]}/>
-        <p class="mut" style="margin-top:12px">Read-only demo listing. Funding is not enabled in this prototype.</p>
+        <button
+          class="btn"
+          style="margin-top:12px"
+          disabled=${l.status !== 'open' || l.funded >= l.amt}
+          onClick=${() => u && u.role === 'lender'
+            ? setModal(html`<${InvestForm} l=${l} ...${{ u, A, say, setModal }}/>`)
+            : say('Log in as a lender to invest')}
+        >
+          Invest Now
+        </button>
       </div>
     </div>
   `;
 }
 
 function Home({ go, S }) {
-  const openLoans = S.loans.filter(loan => loan.status === 'open');
-  const averageRate = S.loans.length
-    ? S.loans.reduce((total, loan) => total + loan.rate, 0) / S.loans.length
-    : 0;
   const faq = [
     ['Is this real money?', 'No. This is a demo; all transactions are simulated.'],
-    ['How are loans verified?', 'The marketplace contains sample listings only. Loan review is not enabled in this prototype.'],
+    ['How are loans verified?', 'Admins review each application before it is listed.'],
     ['How is EMI calculated?', 'Standard reducing-balance formula on amount, rate and tenure.']
   ];
   const [o, setO] = useState(-1);
@@ -481,23 +529,23 @@ function Home({ go, S }) {
         <div>
           <span class="badge">Peer-to-peer lending</span>
           <h1>Your Money. Your Opportunities. <span class="grad">Your Financial Freedom.</span></h1>
-          <p class="mut" style="font-size:1.05rem">Explore sample loan listings or create a private borrower application. This academic prototype does not handle funding or repayments.</p>
+          <p class="mut" style="font-size:1.05rem">A smarter way to connect borrowers and lenders. Borrow with confidence, invest with purpose, and grow together.</p>
           <div class="row">
             <button class="btn" onClick=${() => go('register')}>Start Borrowing</button>
-            <button class="btn g" onClick=${() => go('register')}>Explore as Lender</button>
+            <button class="btn g" onClick=${() => go('register')}>Start Investing</button>
           </div>
         </div>
         <div class="scene" aria-hidden="true">
           <${Scene}/>
-          <div class="card" style="position:absolute;bottom:10px;left:0;padding:10px 14px;font-size:.8rem">Demo marketplace</div>
+          <div class="card" style="position:absolute;bottom:10px;left:0;padding:10px 14px;font-size:.8rem">Avg. return <b>12.4%</b></div>
         </div>
       </section>
 
       <div class="grid">
-        <${Stat} l="Demo loan listings" v=${S.loans.length} f=${n => Math.round(n)}/>
-        <${Stat} l="Open sample loans" v=${openLoans.length} f=${n => Math.round(n)}/>
-        <${Stat} l="Simulated funding" v=${S.loans.reduce((total, loan) => total + loan.funded, 0)}/>
-        <${Stat} l="Average sample rate" v=${averageRate} f=${n => n.toFixed(1) + '%'}/>
+        <${Stat} l="Total Amount Funded" v=${24800000}/>
+        <${Stat} l="Active Investors" v=${3420} f=${n => Math.round(n).toLocaleString()}/>
+        <${Stat} l="Successful Loans" v=${1865} f=${n => Math.round(n).toLocaleString()}/>
+        <${Stat} l="Average Interest Rate" v=${12.4} f=${n => n.toFixed(1) + '%'}/>
       </div>
 
       <section class="sec" id="how">
@@ -505,8 +553,8 @@ function Home({ go, S }) {
         <div class="grid">
           ${[
             ['1', 'Create Your Account', 'Sign up as a borrower or lender in a minute.'],
-            ['2', 'Connect and Explore', 'Browse sample loan requests or save a private application.'],
-            ['3', 'Fund or Borrow', 'Explore simulated estimates; funding and repayments are not enabled.']
+            ['2', 'Connect and Explore', 'Browse verified loan requests or post your own.'],
+            ['3', 'Fund or Borrow', 'Invest in loans or receive funding and repay by EMI.']
           ].map(s => html`
             <div class="card tilt" key=${s[0]}>
               <span class="badge">${s[0]}</span>
@@ -520,12 +568,8 @@ function Home({ go, S }) {
       <section class="sec">
         <h2>Benefits</h2>
         <div class="grid">
-          ${[
-            'Transparent rates and risk grades',
-            'Private application tracking',
-            'Flexible tenures',
-            'Track your private demo application'
-          ].map(b => html`<div class="card" key=${b}>✦ ${b}</div>`)}
+          ${['Transparent rates and risk grades', 'Verified applications', 'Flexible tenures', 'Track every rupee in your dashboard']
+            .map(b => html`<div class="card" key=${b}>✦ ${b}</div>`)}
         </div>
       </section>
 
@@ -546,12 +590,8 @@ function Home({ go, S }) {
       <section class="sec">
         <h2>Testimonials</h2>
         <div class="grid">
-          ${[
-            ['Priya', 'Funded my course in days. Clear EMI schedule.'],
-            ['Karan', 'I diversified across risk grades easily.']
-          ].map(t => html`
-            <div class="card" key=${t[0]}>“${t[1]}”<div class="mut">— ${t[0]} (demo)</div></div>
-          `)}
+          ${[['Priya', 'Funded my course in days. Clear EMI schedule.'], ['Karan', 'I diversified across risk grades easily.']]
+            .map(t => html`<div class="card" key=${t[0]}>“${t[1]}”<div class="mut">— ${t[0]} (demo)</div></div>`)}
         </div>
       </section>
 
@@ -584,7 +624,7 @@ function Field({ id, label, type = 'text', value, set, blur, err, pw, ac, ph, hi
   `;
 }
 
-function Auth2({ route, go, loadAccount, say, setModal }) {
+function Auth2({ route, go, S, A, say }) {
   const reg = route === 'register';
   const rem = (() => { try { return localStorage.getItem('p2p_rem') || ''; } catch (x) { return ''; } })();
   const [f, setF] = useState({ name: '', email: reg ? '' : rem, phone: '', pw: '', pw2: '', role: 'borrower', rem: !!rem });
@@ -599,7 +639,7 @@ function Auth2({ route, go, loadAccount, say, setModal }) {
   const chk = k => {
     const v = f[k];
     if (k === 'name') return v.trim().length < 2 ? 'Enter your full name' : '';
-    if (k === 'email') return !EM.test(v.trim()) ? 'Enter a valid email address' : '';
+    if (k === 'email') return !EM.test(v) ? 'Enter a valid email address' : reg && S.users.some(a => a.email === v.toLowerCase()) ? 'This email is already registered' : '';
     if (k === 'phone') return !/^\d{10}$/.test(v) ? 'Enter a 10-digit phone number' : '';
     if (k === 'pw') return reg ? (sc2 < 3 ? 'Use 8+ characters with an upper-case letter, number or symbol' : '') : (!v ? 'Enter your password' : '');
     return v !== f.pw ? 'Passwords do not match' : '';
@@ -607,7 +647,7 @@ function Auth2({ route, go, loadAccount, say, setModal }) {
 
   const bl = k => () => setE(x => ({ ...x, [k]: chk(k) }));
 
-  const sub = async ev => {
+  const sub = ev => {
     ev.preventDefault();
     const x = {};
     (reg ? ['name', 'email', 'phone', 'pw', 'pw2'] : ['email', 'pw']).forEach(k => {
@@ -617,40 +657,35 @@ function Auth2({ route, go, loadAccount, say, setModal }) {
     setE(x);
     if (Object.keys(x).length) return;
     setB(true);
-    setE({});
-    try {
-      const email = f.email.trim().toLowerCase();
-      if (reg) {
-        const credential = await firebase.auth().createUserWithEmailAndPassword(email, f.pw);
-        const profile = { name: f.name.trim(), email, phone: f.phone, role: f.role };
-        await firebase.database().ref(`userData/${credential.user.uid}/profile`).set(profile);
-        await loadAccount(credential.user);
-      } else {
-        await firebase.auth().signInWithEmailAndPassword(email, f.pw);
-        try {
-          f.rem ? localStorage.setItem('p2p_rem', email) : localStorage.removeItem('p2p_rem');
-        } catch (error) {
-          console.error('Remembered email could not be saved:', error);
-        }
-      }
-      say(reg ? 'Account created. Welcome!' : 'Welcome back!');
-      go('dash');
-    } catch (error) {
-      console.error('Firebase authentication failed:', error);
-      const messages = {
-        'auth/email-already-in-use': 'This email is already registered.',
-        'auth/invalid-email': 'Enter a valid email address.',
-        'auth/invalid-credential': 'Incorrect email or password.',
-        'auth/user-not-found': 'Incorrect email or password.',
-        'auth/wrong-password': 'Incorrect email or password.',
-        'auth/weak-password': 'Choose a stronger password.',
-        'auth/operation-not-allowed': 'Enable Email/Password sign-in in Firebase Authentication settings.',
-        'auth/network-request-failed': 'Network error. Check your connection and try again.'
-      };
-      setE({ auth: messages[error.code] || `Authentication failed: ${error.message || 'Please try again.'}` });
-    } finally {
+    const fail = er => {
       setB(false);
+      const m = fbErr(er && er.code);
+      setE(er && er.code === 'auth/email-already-in-use' ? { email: m } : { pw: m });
+    };
+    if (reg) {
+      A.register({ name: f.name.trim(), email: f.email.toLowerCase(), phone: f.phone, pw: f.pw, role: f.role })
+        .then(() => { say('Account created. Welcome!'); go('dash'); })
+        .catch(fail);
+    } else {
+      A.login(f.email.toLowerCase(), f.pw, f.rem)
+        .then(() => {
+          try { f.rem ? localStorage.setItem('p2p_rem', f.email) : localStorage.removeItem('p2p_rem'); } catch (x) {}
+          say('Welcome back!');
+          go('dash');
+        })
+        .catch(fail);
     }
+  };
+
+  const reset = ev => {
+    ev.preventDefault();
+    if (!EM.test(f.email)) {
+      setE({ email: 'Enter your email above first' });
+      return;
+    }
+    A.reset(f.email.toLowerCase())
+      .then(() => say(fbOn ? 'If that account exists, a reset link was emailed' : 'Demo mode: no email is sent'))
+      .catch(() => say('Could not send the reset email'));
   };
 
   return html`
@@ -661,11 +696,20 @@ function Auth2({ route, go, loadAccount, say, setModal }) {
           <h2 style="font-size:2rem">Lend. Borrow. Grow.</h2>
           <p style="opacity:.85;margin:0">A transparent marketplace where borrowers and lenders meet.</p>
           <ul class="pts">
-            <li>Private loan application tracking</li>
-            <li>Illustrative EMI and return estimates</li>
-            <li>No funding or payments</li>
+            <li>Verified loan applications</li>
+            <li>Clear EMI and return estimates</li>
+            <li>Simulated payments, no real money</li>
           </ul>
-          ${!reg && html`<p style="font-size:.86rem;opacity:.85">Use an account created with email and password.</p>`}
+          ${!reg && !fbOn && html`
+            <div>
+              <div style="font-size:.78rem;opacity:.8;margin-bottom:8px">Quick demo logins</div>
+              <div class="row" style="justify-content:center">
+                ${[['Borrower', 'borrower@p2p.demo', 'Demo@123'], ['Lender', 'lender@p2p.demo', 'Demo@123'], ['Admin', 'admin@p2p.demo', 'Admin@123']].map(d => html`
+                  <button type="button" class="chip" key=${d[0]} onClick=${() => { setF({ ...f, email: d[1], pw: d[2] }); setE({}); }}>${d[0]}</button>
+                `)}
+              </div>
+            </div>
+          `}
         </div>
       </div>
       <div class="pane">
@@ -677,7 +721,7 @@ function Auth2({ route, go, loadAccount, say, setModal }) {
             <div class="fld">
               <label>I want to</label>
               <div class="seg">
-                ${[['borrower', 'Borrow money'], ['lender', 'Explore as lender']].map(r => html`
+                ${[['borrower', 'Borrow money'], ['lender', 'Invest money']].map(r => html`
                   <button type="button" key=${r[0]} class=${f.role === r[0] ? 'on' : ''} onClick=${() => setF({ ...f, role: r[0] })}>${r[1]}</button>
                 `)}
               </div>
@@ -695,22 +739,9 @@ function Auth2({ route, go, loadAccount, say, setModal }) {
           ${reg ? html`<div style="height:20px"></div>` : html`
             <div class="row" style="justify-content:space-between;margin:16px 0 20px">
               <label class="chk"><input type="checkbox" checked=${f.rem} onChange=${() => setF({ ...f, rem: !f.rem })}/>Remember me</label>
-              <a href="#login" onClick=${ev => {
-                ev.preventDefault();
-                if (!EM.test(f.email.trim())) {
-                  setE({ email: 'Enter your email address first.' });
-                  return;
-                }
-                firebase.auth().sendPasswordResetEmail(f.email.trim().toLowerCase())
-                  .then(() => setModal(html`<div><h3>Check your email</h3><p class="mut">A password reset link has been sent.</p><button class="btn" onClick=${() => setModal(null)}>OK</button></div>`))
-                  .catch(error => {
-                    console.error('Firebase password reset failed:', error);
-                      setE({ auth: 'Could not send the reset email. Check your address and try again.' });
-                  });
-              }}>Forgot password?</a>
+              <a href="#login" onClick=${reset}>Forgot password?</a>
             </div>
           `}
-          ${e.auth && html`<p class="err" role="alert">${e.auth}</p>`}
           <button class="btn" style="width:100%;height:46px" disabled=${busy}>${busy && html`<span class="spin"></span>`}${busy ? 'Please wait…' : reg ? 'Create account' : 'Log in'}</button>
           <p class="mut" style="text-align:center;margin:18px 0 0">${reg ? html`Already have an account? <a href="#login">Log in</a>` : html`New here? <a href="#register">Create an account</a>`}</p>
         </form>
@@ -765,10 +796,11 @@ function Borrower({ u, S, go }) {
   `;
 }
 
-function Apply({ u, up, note, say, go }) {
+function Apply({ u, A, say, go }) {
   const [st, setSt] = useState(1);
   const [f, setF] = useState({ amt: 100000, rate: 12, n: 12, purpose: '', inc: '', emp: 'Salaried', d: '' });
   const [e, setE] = useState('');
+  const [busy, setB] = useState(false);
 
   const set = k => ev => setF({ ...f, [k]: ev.target.value });
   const m = emi(+f.amt, +f.rate, +f.n);
@@ -790,25 +822,29 @@ function Apply({ u, up, note, say, go }) {
   };
 
   const submit = () => {
-    up('loans', l => [
-      ...l,
-      {
-        id: 'L' + Date.now(),
-        owner: u.id,
-        who: 'Borrower ' + u.name.split(' ').map(x => x[0]).join('.'),
-        amt: +f.amt,
-        rate: +f.rate,
-        n: +f.n,
-        purpose: f.purpose,
-        risk: f.rate > 15 ? 'High' : f.rate > 11 ? 'Medium' : 'Low',
-        funded: 0,
-        status: 'pending',
-        paid: 0
-      }
-    ]);
-    note(u.id, 'Your loan application was saved to your private account.');
-    say('Application submitted');
-    setSt(4);
+    setB(true);
+    A.addLoan({
+      owner: u.id,
+      who: 'Borrower ' + u.name.split(' ').map(x => x[0]).join('.'),
+      amt: +f.amt,
+      rate: +f.rate,
+      n: +f.n,
+      purpose: f.purpose.trim(),
+      risk: f.rate > 15 ? 'High' : f.rate > 11 ? 'Medium' : 'Low',
+      funded: 0,
+      status: 'pending',
+      paid: 0,
+      income: +f.inc,
+      employment: f.emp,
+      details: f.d
+    })
+      .then(() => A.note(u.id, 'Application submitted. Awaiting admin verification.'))
+      .then(() => {
+        say('Application submitted');
+        setSt(4);
+      })
+      .catch(er => say(er.message))
+      .then(() => setB(false));
   };
 
   return html`
@@ -840,7 +876,7 @@ function Apply({ u, up, note, say, go }) {
         ${st === 3 && html`<p>Review: <b>${inr(f.amt)}</b> for ${f.n} months at ${f.rate}% for <b>${f.purpose}</b>.</p>`}
         ${st === 4 && html`
           <h3>✓ Application submitted</h3>
-          <p class="mut">This application is private to your account. Review and funding workflows are not enabled.</p>
+          <p class="mut">An admin will review it. Track status on your dashboard.</p>
           <button class="btn" onClick=${() => go('dash')}>Go to dashboard</button>
         `}
         ${st < 4 && html`
@@ -853,7 +889,7 @@ function Apply({ u, up, note, say, go }) {
             ${st > 1 && html`<button class="btn g" onClick=${() => setSt(st - 1)}>Back</button>`}
             ${st < 3
               ? html`<button class="btn" onClick=${next}>Next</button>`
-              : html`<button class="btn" onClick=${submit}>Submit application</button>`}
+              : html`<button class="btn" disabled=${busy} onClick=${submit}>${busy ? 'Submitting…' : 'Submit application'}</button>`}
           </div>
         `}
       </div>
@@ -861,7 +897,7 @@ function Apply({ u, up, note, say, go }) {
   `;
 }
 
-function Explore({ S, go }) {
+function Explore({ S, u, A, say, go, setModal }) {
   const [q, setQ] = useState('');
   const [risk, setR] = useState('All');
   const [sort, setSo] = useState('rate');
@@ -873,10 +909,15 @@ function Explore({ S, go }) {
   );
   ls = [...ls].sort((a, b) => sort === 'rate' ? b.rate - a.rate : sort === 'amt' ? b.amt - a.amt : a.n - b.n);
 
+  const inv = l => {
+    if (!u) return go('login');
+    if (u.role !== 'lender') return say('Log in as a lender to invest');
+    setModal(html`<${InvestForm} l=${l} ...${{ u, A, say, setModal }}/>`);
+  };
+
   return html`
     <div class="wrap sec">
       <h2>Explore loans</h2>
-      <p class="mut">Read-only demo listings. Funding is disabled in this prototype.</p>
       <div class="row">
         <input style="max-width:260px" placeholder="Search purpose or borrower" value=${q} onInput=${e => setQ(e.target.value)}/>
         <select style="width:auto" value=${risk} onChange=${e => setR(e.target.value)}>
@@ -900,7 +941,7 @@ function Explore({ S, go }) {
             <div class="bar"><i style=${'width:' + l.funded / l.amt * 100 + '%'}></i></div>
             <div class="mut" style="margin:6px 0 10px">${inr(l.amt - l.funded)} remaining</div>
             <div class="row">
-              <span class="badge">Demo listing</span>
+              <button class="btn sm" onClick=${() => inv(l)}>Invest Now</button>
               <button class="btn g sm" onClick=${() => go('loan-' + l.id)}>Details</button>
             </div>
           </div>
@@ -908,6 +949,53 @@ function Explore({ S, go }) {
         ${!ls.length && html`<p class="mut">No loans match.</p>`}
       </div>
     </div>
+  `;
+}
+
+function InvestForm({ l, u, A, say, setModal }) {
+  const [a, setA] = useState(10000);
+  const [c, setC] = useState(false);
+  const [busy, setB] = useState(false);
+  const left = l.amt - l.funded;
+  const ret = a * l.rate / 100 * l.n / 12;
+
+  const go2 = () => {
+    if (!(a >= 1000 && a <= left)) {
+      say('Enter ₹1,000 to ' + inr(left));
+      return;
+    }
+    setB(true);
+    A.invest(l, u, +a)
+      .then(() => {
+        setModal(null);
+        say('Simulated investment recorded');
+      })
+      .catch(er => {
+        setB(false);
+        say(er.message);
+      });
+  };
+
+  return html`
+    <h3>${l.purpose}</h3>
+    <div class="mut">${l.who} · ${l.rate}% · ${l.n} months · ${l.risk} risk</div>
+    <label>Investment amount<input type="number" value=${a} onInput=${e => setA(+e.target.value)}/></label>
+    <div class="card" style="background:var(--l);margin:12px 0">
+      Estimated return: <b>${inr(ret)}</b>
+      <div class="mut">Total payout ${inr(+a + ret)} (illustrative)</div>
+    </div>
+    ${c ? html`
+      <p><b>Confirm simulated investment of ${inr(a)}?</b> No real money is moved.</p>
+      <div class="row">
+        <button class="btn" disabled=${busy} onClick=${go2}>${busy ? 'Saving…' : 'Confirm'}</button>
+        <button class="btn g" onClick=${() => setC(false)}>Back</button>
+      </div>
+    ` : html`
+      <div class="row">
+        <button class="btn" onClick=${() => setC(true)}>Review</button>
+        <button class="btn g" onClick=${() => setModal(null)}>Cancel</button>
+      </div>
+    `}
   `;
 }
 
@@ -925,7 +1013,7 @@ function Lender({ u, S, go }) {
     <div class="wrap sec">
       <div class="row" style="justify-content:space-between">
         <h2>Welcome, ${u.name.split(' ')[0]}</h2>
-        <button class="btn" onClick=${() => go('explore')}>View Demo Listings</button>
+        <button class="btn" onClick=${() => go('explore')}>Explore Investment Opportunities</button>
       </div>
       <div class="grid">
         <${Stat} l="Total Invested" v=${tot}/>
@@ -945,7 +1033,6 @@ function Lender({ u, S, go }) {
       </div>
       <div class="card" style="margin-top:16px">
         <h3>Available loan opportunities</h3>
-        <p class="mut">Sample listings are read-only; funding is disabled.</p>
         <${Tbl}
           head=${['Purpose', 'Rate', 'Risk', '']}
           rows=${S.loans.filter(l => l.status === 'open').slice(0, 4).map(l => [
@@ -967,16 +1054,16 @@ function Lender({ u, S, go }) {
   `;
 }
 
-function Repay({ u, S, up, say }) {
+function Repay({ u, S, A, say }) {
   const l = S.loans.find(x => x.owner === u.id && x.status === 'active');
-  if (!l) return html`<div class="wrap sec"><h2>Repayments</h2><p class="mut">No active loan yet. Approval and repayment workflows are not enabled in this prototype.</p></div>`;
+  if (!l) return html`<div class="wrap sec"><h2>Repayments</h2><p class="mut">No active loan yet. A loan becomes active once it is approved and fully funded.</p></div>`;
 
   const m = emi(l.amt, l.rate, l.n);
   const pay = () => {
     if (l.paid >= l.n) return;
-    up('loans', ls => ls.map(x => x.id === l.id ? { ...x, paid: x.paid + 1 } : x));
-    up('txs', t => [{ id: 'T' + Date.now(), user: u.id, t: 'EMI payment (simulated)', amt: m, d: new Date().toISOString().slice(0, 10) }, ...t]);
-    say('Simulated payment recorded');
+    A.pay(l, u, m)
+      .then(() => say('Simulated payment recorded'))
+      .catch(er => say(er.message));
   };
 
   const rows = Array.from({ length: l.n }, (_, i) => [
@@ -1003,6 +1090,65 @@ function Repay({ u, S, up, say }) {
       <div class="card" style="margin-top:16px">
         <h3>Schedule</h3>
         <${Tbl} head=${['Month', 'EMI', 'Status']} rows=${rows}/>
+      </div>
+    </div>
+  `;
+}
+
+function Admin({ S, A, say }) {
+  const dec = (l, s) => {
+    A.decide(l, s)
+      .then(() => A.note(l.owner, 'Your ' + inr(l.amt) + ' application was ' + (s === 'open' ? 'approved' : 'rejected')))
+      .then(() => say('Application ' + (s === 'open' ? 'approved' : 'rejected')))
+      .catch(er => say(er.message));
+  };
+
+  const us = S.users;
+  const pend = S.loans.filter(l => l.status === 'pending');
+
+  return html`
+    <div class="wrap sec">
+      <div class="row" style="justify-content:space-between">
+        <h2>Admin dashboard</h2>
+        ${fbOn && html`<button class="btn g sm" onClick=${() => A.seed().then(() => say('Demo loans added')).catch(er => say(er.message))}>Load demo loans</button>`}
+      </div>
+      <div class="grid">
+        <${Stat} l="Total Users" v=${us.length} f=${n => Math.round(n)}/>
+        <${Stat} l="Borrowers" v=${us.filter(x => x.role === 'borrower').length} f=${n => Math.round(n)}/>
+        <${Stat} l="Lenders" v=${us.filter(x => x.role === 'lender').length} f=${n => Math.round(n)}/>
+        <${Stat} l="Total Loans" v=${S.loans.length} f=${n => Math.round(n)}/>
+        <${Stat} l="Pending" v=${pend.length} f=${n => Math.round(n)}/>
+        <${Stat} l="Transactions" v=${S.txs.length} f=${n => Math.round(n)}/>
+      </div>
+      <div class="card" style="margin-top:16px">
+        <h3>Loan verification</h3>
+        <${Tbl}
+          head=${['Borrower', 'Amount', 'Rate', 'Purpose', 'Status', 'Action']}
+          rows=${S.loans.map(l => [
+            l.who,
+            inr(l.amt),
+            l.rate + '%',
+            l.purpose,
+            html`<span class=${'badge ' + sc[l.status]}>${l.status}</span>`,
+            l.status === 'pending'
+              ? html`<div class="row"><button class="btn sm" onClick=${() => dec(l, 'open')}>Approve</button><button class="btn sm r" onClick=${() => dec(l, 'rejected')}>Reject</button></div>`
+              : '—'
+          ])}
+        />
+      </div>
+      <div class="grid" style="margin-top:16px">
+        <div class="card">
+          <h3>Users</h3>
+          <${Tbl} head=${['Name', 'Email', 'Role']} rows=${us.map(x => [x.name, x.email, html`<span class="badge">${x.role}</span>`])}/>
+        </div>
+        <div class="card">
+          <h3>Reports</h3>
+          <${Bars} data=${S.loans.map((l, i) => ['#' + (i + 1), l.amt])}/>
+        </div>
+      </div>
+      <div class="card" style="margin-top:16px">
+        <h3>Transactions</h3>
+        <${Tbl} head=${['Date', 'User', 'Type', 'Amount']} rows=${S.txs.map(t => [t.d, (us.find(x => x.id === t.user) || {}).name, t.t, inr(t.amt)])}/>
       </div>
     </div>
   `;
