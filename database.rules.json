@@ -1,0 +1,41 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "demo": {
+      ".read": true,
+      ".write": false
+    },
+    "userData": {
+      "$uid": {
+        ".read": "auth != null && auth.uid === $uid",
+        ".write": "auth != null && auth.uid === $uid && (!data.exists() || newData.child('profile/role').val() === data.child('profile/role').val())",
+        ".validate": "newData.child('profile').exists()",
+        "profile": {
+          ".validate": "newData.hasChildren(['name', 'email', 'phone', 'role'])",
+          "name": {
+            ".validate": "newData.isString() && newData.val().length >= 2"
+          },
+          "email": {
+            ".validate": "newData.isString() && newData.val() === auth.token.email"
+          },
+          "phone": {
+            ".validate": "newData.isString()"
+          },
+          "role": {
+            ".validate": "newData.val() === 'borrower' || newData.val() === 'lender'"
+          },
+          "$other": {
+            ".validate": false
+          }
+        },
+        "state": {
+          ".validate": "newData.hasChildren()"
+        },
+        "$other": {
+          ".validate": false
+        }
+      }
+    }
+  }
+}

@@ -12,6 +12,29 @@
   <script src="https://cdn.jsdelivr.net/npm/react-dom@18.3.1/umd/react-dom.production.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/htm@3.1.1/dist/htm.umd.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
-  <script src="app.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-database-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-analytics-compat.js"></script>
+  <script>
+    const firebaseConfig = {
+      apiKey: "AIzaSyBzR94iLmjG-K3Hvbi2AlAJBkTQ8a7ukHY",
+      authDomain: "lavender-lend.firebaseapp.com",
+      databaseURL: "https://lavender-lend-default-rtdb.asia-southeast1.firebasedatabase.app",
+      projectId: "lavender-lend",
+      storageBucket: "lavender-lend.firebasestorage.app",
+      messagingSenderId: "643168544458",
+      appId: "1:643168544458:web:551812189f42436d843633",
+      measurementId: "G-NXYX7Q7JGG"
+    };
+
+    firebase.initializeApp(firebaseConfig);
+    firebase.analytics.isSupported()
+      .then(supported => {
+        if (supported) firebase.analytics();
+      })
+      .catch(error => console.error('Firebase Analytics initialization failed:', error));
+  </script>
+  <script src="app.js?v=20261206"></script>
 </body>
 </html>

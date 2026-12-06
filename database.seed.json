@@ -1,0 +1,96 @@
+{
+  "loans": {
+    "L1": {
+      "owner": "demo",
+      "who": "Borrower R.S.",
+      "amt": 150000,
+      "rate": 11,
+      "n": 12,
+      "purpose": "Small business stock",
+      "risk": "Low",
+      "funded": 150000,
+      "status": "active",
+      "paid": 2
+    },
+    "L2": {
+      "owner": "demo",
+      "who": "Borrower A.K.",
+      "amt": 300000,
+      "rate": 13.5,
+      "n": 24,
+      "purpose": "Education",
+      "risk": "Medium",
+      "funded": 120000,
+      "status": "open",
+      "paid": 0
+    },
+    "L3": {
+      "owner": "demo",
+      "who": "Borrower S.P.",
+      "amt": 80000,
+      "rate": 10,
+      "n": 6,
+      "purpose": "Medical",
+      "risk": "Low",
+      "funded": 60000,
+      "status": "open",
+      "paid": 0
+    },
+    "L4": {
+      "owner": "demo",
+      "who": "Borrower M.D.",
+      "amt": 500000,
+      "rate": 16,
+      "n": 36,
+      "purpose": "Home renovation",
+      "risk": "High",
+      "funded": 90000,
+      "status": "open",
+      "paid": 0
+    },
+    "L5": {
+      "owner": "demo",
+      "who": "Borrower N.V.",
+      "amt": 200000,
+      "rate": 12,
+      "n": 18,
+      "purpose": "Vehicle",
+      "risk": "Medium",
+      "funded": 200000,
+      "status": "pending",
+      "paid": 0
+    }
+  },
+  "invs": {
+    "I1": {
+      "lender": "demo",
+      "loan": "L2",
+      "amt": 50000
+    },
+    "I2": {
+      "lender": "demo",
+      "loan": "L3",
+      "amt": 30000
+    }
+  },
+  "txs": {
+    "T1": {
+      "user": "demo",
+      "t": "EMI payment (simulated)",
+      "amt": 13266,
+      "d": "2026-10-05"
+    },
+    "T2": {
+      "user": "demo",
+      "t": "Investment (simulated)",
+      "amt": 50000,
+      "d": "2026-11-02"
+    }
+  },
+  "notes": {
+    "N1": {
+      "user": "demo",
+      "m": "Your next EMI is due soon."
+    }
+  }
+}
